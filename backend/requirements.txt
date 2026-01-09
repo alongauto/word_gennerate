@@ -1,0 +1,33 @@
+# Word AI 文档生成系统 - 后端依赖
+
+# Web 框架
+Flask==3.0.0
+Flask-CORS==4.0.0
+Flask-SQLAlchemy==3.0.5
+
+# 数据库
+SQLAlchemy==2.0.23
+
+# LangChain 核心
+langchain==0.3.0
+langchain-openai==0.2.0
+langchain-anthropic==0.2.0
+langchain-community==0.3.0
+
+# Word 文档生成
+python-docx==1.1.0
+
+# Markdown 支持
+markdown==3.5.1
+beautifulsoup4==4.12.2
+lxml==5.1.0
+
+# Token 计算
+tiktoken==0.7.0
+
+# 工具库
+python-dotenv==1.0.0
+requests==2.31.0
+
+# 图片处理（可选）
+Pillow==10.1.0
