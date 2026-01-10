@@ -40,12 +40,15 @@
         <ChapterList
           :chapters="chapters"
           :current-chapter="currentChapter"
+          :get-progress="getProgress"
+          :get-stats="getStats"
           @add="showAddChapterModal = true"
           @select="handleSelectChapter"
           @edit="handleEditChapter"
           @delete="handleDeleteChapter"
           @generate="handleGenerateChapter"
           @regenerate="handleRegenerateChapter"
+          @cancel="handleCancelGeneration"
         />
       </div>
 
@@ -65,11 +68,50 @@
           <!-- Content Area -->
           <div class="flex-1 overflow-y-auto p-6">
             <div class="max-w-4xl mx-auto">
-              <!-- Generated Content -->
-              <div v-if="currentChapter.generated_content || currentChapter.edited_content" class="prose prose-invert max-w-none">
+              <!-- Generating State with Real-time Content -->
+              <div v-if="isGenerating(currentChapter.id)" class="space-y-4">
+                <!-- Generation Progress Banner -->
+                <div class="bg-blue-500/10 border border-blue-500/30 rounded-lg p-4">
+                  <div class="flex items-center justify-between mb-3">
+                    <div class="flex items-center gap-3">
+                      <div class="w-2 h-2 bg-blue-400 rounded-full animate-pulse"></div>
+                      <span class="text-sm font-medium text-blue-400">AI正在生成内容...</span>
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      @click="cancelGeneration(currentChapter.id)"
+                      class="text-red-400 hover:text-red-300"
+                    >
+                      取消生成
+                    </Button>
+                  </div>
+
+                  <!-- Progress Info -->
+                  <div v-if="generationStats" class="flex items-center gap-6 text-xs text-text-tertiary">
+                    <span>已生成: {{ streamingContent.length }} 字符</span>
+                    <span>速度: {{ Math.round(generationStats.tokensPerSecond) }} tokens/s</span>
+                    <span>用时: {{ Math.round(generationStats.elapsedTime / 1000) }}s</span>
+                  </div>
+                </div>
+
+                <!-- Real-time Streaming Content -->
+                <div class="prose prose-invert max-w-none">
+                  <div
+                    class="markdown-body p-6 bg-bg-secondary rounded-lg border border-blue-500/30 relative"
+                  >
+                    <div v-html="renderMarkdown(streamingContent)"></div>
+                    <!-- Blinking cursor -->
+                    <span class="inline-block w-2 h-5 bg-blue-400 animate-pulse ml-1"></span>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Generated Content (Not Generating) -->
+              <div v-else-if="displayContent" class="prose prose-invert max-w-none">
                 <div
                   class="markdown-body p-6 bg-bg-secondary rounded-lg border border-border-primary"
-                  v-html="renderMarkdown(currentChapter.edited_content || currentChapter.generated_content)"
+                  v-html="renderMarkdown(displayContent)"
                 ></div>
               </div>
 
@@ -190,11 +232,12 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDocumentStore } from '../stores/document'
 import { useChapterStore } from '../composables/useChapter'
 import { useToast } from '../composables/useToast'
+import { useAIGeneration } from '../composables/useAIGeneration'
 import { marked } from 'marked'
 import Header from '../components/layout/Header.vue'
 import Button from '../components/ui/Button.vue'
@@ -219,8 +262,18 @@ const {
   fetchChaptersByDocument,
   createChapter,
   deleteChapter,
-  setCurrentChapter
+  setCurrentChapter,
+  updateChapter
 } = useChapterStore()
+
+const {
+  getProgress,
+  isGenerating,
+  getStats,
+  startGeneration,
+  cancelGeneration,
+  clearAllProgress
+} = useAIGeneration()
 
 const chapterFormData = ref({
   title: '',
@@ -228,10 +281,47 @@ const chapterFormData = ref({
   chapter_prompt: ''
 })
 
+// Real-time streaming content for current chapter
+const streamingContent = ref<string>('')
+
 const contentLength = computed(() => {
   if (!currentChapter.value) return 0
+
+  // Show streaming content length if generating
+  if (isGenerating(currentChapter.value.id)) {
+    return streamingContent.value.length
+  }
+
   const content = currentChapter.value.edited_content || currentChapter.value.generated_content
   return content ? content.length : 0
+})
+
+// Get display content - streaming or saved
+const displayContent = computed(() => {
+  if (!currentChapter.value) return ''
+
+  // Show real-time streaming content if generating
+  if (isGenerating(currentChapter.value.id)) {
+    return streamingContent.value
+  }
+
+  return currentChapter.value.edited_content || currentChapter.value.generated_content || ''
+})
+
+// Generation statistics
+const generationStats = computed(() => {
+  if (!currentChapter.value) return null
+  return getStats(currentChapter.value.id)
+})
+
+// Watch for chapter changes and update streaming content
+watch(currentChapter, (newChapter) => {
+  if (newChapter && isGenerating(newChapter.id)) {
+    const progress = getProgress(newChapter.id)
+    streamingContent.value = progress?.content || ''
+  } else {
+    streamingContent.value = ''
+  }
 })
 
 function renderMarkdown(content: string) {
@@ -276,14 +366,93 @@ async function handleDeleteChapter(id: number) {
   }
 }
 
-function handleGenerateChapter(id: number) {
-  showError('AI生成功能待实现')
-  // TODO: Implement AI generation
+async function handleGenerateChapter(id: number) {
+  const chapter = chapters.value.find(c => c.id === id)
+  if (!chapter) {
+    showError('章节不存在')
+    return
+  }
+
+  // Update chapter status to generating
+  try {
+    await updateChapter(id, { status: 'generating' })
+  } catch (e) {
+    showError('更新章节状态失败')
+    return
+  }
+
+  // Reset streaming content
+  streamingContent.value = ''
+
+  try {
+    await startGeneration(
+      id,
+      // onUpdate callback - real-time content streaming
+      (content) => {
+        streamingContent.value = content
+        // Update chapter progress
+        updateChapter(id, { status: 'generating' }).catch(() => {})
+      },
+      // onComplete callback - save generated content
+      async (content) => {
+        try {
+          await updateChapter(id, {
+            generated_content: content,
+            status: 'completed'
+          })
+          success('AI生成完成')
+          streamingContent.value = ''
+
+          // Refresh chapter to show saved content
+          await fetchChaptersByDocument(document.value!.id)
+        } catch (e) {
+          showError('保存生成内容失败')
+        }
+      },
+      // onError callback
+      async (errorMsg) => {
+        await updateChapter(id, { status: 'failed' }).catch(() => {})
+        showError(`AI生成失败: ${errorMsg}`)
+        streamingContent.value = ''
+      }
+    )
+  } catch (e) {
+    await updateChapter(id, { status: 'failed' }).catch(() => {})
+    showError('AI生成失败')
+    streamingContent.value = ''
+  }
 }
 
-function handleRegenerateChapter(id: number) {
-  showError('重新生成功能待实现')
-  // TODO: Implement regeneration
+async function handleRegenerateChapter(id: number) {
+  if (!confirm('确定要重新生成吗?原有内容将被替换。')) {
+    return
+  }
+
+  // Clear existing content
+  try {
+    await updateChapter(id, {
+      generated_content: '',
+      status: 'pending'
+    })
+  } catch (e) {
+    showError('重置章节失败')
+    return
+  }
+
+  // Trigger generation
+  await handleGenerateChapter(id)
+}
+
+async function handleCancelGeneration(id: number) {
+  cancelGeneration(id)
+
+  try {
+    await updateChapter(id, { status: 'pending' })
+    success('已取消生成')
+    streamingContent.value = ''
+  } catch (e) {
+    showError('更新状态失败')
+  }
 }
 
 async function handleAddChapter() {
@@ -339,13 +508,21 @@ onMounted(async () => {
 
     // Select first chapter if exists
     if (chapters.value.length > 0) {
-      setCurrentChapter(chapters.value[0])
+      const firstChapter = chapters.value[0]
+      if (firstChapter) {
+        setCurrentChapter(firstChapter)
+      }
     }
   } catch (e) {
     error.value = e instanceof Error ? e.message : '加载失败'
   } finally {
     loading.value = false
   }
+})
+
+// Cleanup on unmount
+onUnmounted(() => {
+  clearAllProgress()
 })
 </script>
 
