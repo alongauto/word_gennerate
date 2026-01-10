@@ -1,0 +1,11 @@
+# Word AI 文档生成系统 - 桌面应用依赖
+# 在原有 backend/requirements.txt 基础上添加桌面应用所需的包
+
+# 桌面应用框架
+pywebview==4.4.1
+
+# 打包工具
+pyinstaller==6.3.0
+
+# 其他运行时依赖
+requests==2.31.0
