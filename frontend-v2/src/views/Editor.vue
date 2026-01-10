@@ -1,6 +1,6 @@
 <template>
-  <div class="min-h-screen pt-16">
-    <Header title="编辑文档">
+  <div class="min-h-screen">
+    <Header :title="document?.title || '编辑文档'">
       <template #right>
         <Button variant="ghost" @click="handleBack">
           <svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -8,7 +8,7 @@
           </svg>
           返回
         </Button>
-        <Button variant="primary" @click="handleExport">
+        <Button variant="primary" @click="handleExport" :disabled="!document">
           <svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 10v6m0 0l-3-3m3 3l3-3m2 8H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
           </svg>
@@ -17,51 +17,231 @@
       </template>
     </Header>
 
-    <div class="p-8">
-      <div v-if="loading" class="text-center py-20">
-        <div class="inline-block w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin"></div>
-        <p class="mt-4 text-text-secondary">加载中...</p>
-      </div>
-
-      <div v-else-if="error" class="text-center py-20">
-        <p class="text-red-400">{{ error }}</p>
-      </div>
-
-      <div v-else class="max-w-4xl mx-auto">
-        <Card>
-          <h2 class="text-2xl font-bold mb-2">{{ document?.title }}</h2>
-          <p class="text-text-secondary mb-6">{{ document?.description }}</p>
-
-          <div class="space-y-4">
-            <p class="text-text-tertiary">编辑器界面 - 待在阶段二实现</p>
-            <p class="text-sm text-text-disabled">
-              章节数: {{ document?.total_chapters }}<br>
-              已完成: {{ document?.completed_chapters }}<br>
-              状态: {{ document?.status }}
-            </p>
-          </div>
-        </Card>
+    <!-- Loading State -->
+    <div v-if="loading" class="flex items-center justify-center h-[calc(100vh-4rem)] pt-16">
+      <div class="text-center">
+        <div class="inline-block w-8 h-8 border-4 border-primary border-t-transparent rounded-full animate-spin mb-4"></div>
+        <p class="text-text-secondary">加载中...</p>
       </div>
     </div>
+
+    <!-- Error State -->
+    <div v-else-if="error" class="flex items-center justify-center h-[calc(100vh-4rem)] pt-16">
+      <div class="text-center">
+        <p class="text-red-400 mb-4">{{ error }}</p>
+        <Button variant="primary" @click="handleBack">返回首页</Button>
+      </div>
+    </div>
+
+    <!-- Three Column Layout -->
+    <div v-else class="h-[calc(100vh-4rem)] pt-16 flex">
+      <!-- Left: Chapter List -->
+      <div class="w-80 flex-shrink-0">
+        <ChapterList
+          :chapters="chapters"
+          :current-chapter="currentChapter"
+          @add="showAddChapterModal = true"
+          @select="handleSelectChapter"
+          @edit="handleEditChapter"
+          @delete="handleDeleteChapter"
+          @generate="handleGenerateChapter"
+          @regenerate="handleRegenerateChapter"
+        />
+      </div>
+
+      <!-- Middle: Editor/Preview -->
+      <div class="flex-1 flex flex-col bg-bg-primary">
+        <div v-if="currentChapter" class="h-full flex flex-col">
+          <!-- Editor Header -->
+          <div class="px-6 py-4 border-b border-border-primary">
+            <h2 class="text-xl font-semibold text-text-primary mb-1">
+              {{ currentChapter.title }}
+            </h2>
+            <p v-if="currentChapter.user_description" class="text-sm text-text-secondary">
+              {{ currentChapter.user_description }}
+            </p>
+          </div>
+
+          <!-- Content Area -->
+          <div class="flex-1 overflow-y-auto p-6">
+            <div class="max-w-4xl mx-auto">
+              <!-- Generated Content -->
+              <div v-if="currentChapter.generated_content || currentChapter.edited_content" class="prose prose-invert max-w-none">
+                <div
+                  class="markdown-body p-6 bg-bg-secondary rounded-lg border border-border-primary"
+                  v-html="renderMarkdown(currentChapter.edited_content || currentChapter.generated_content)"
+                ></div>
+              </div>
+
+              <!-- Empty State -->
+              <div v-else class="text-center py-20">
+                <svg class="w-16 h-16 mx-auto mb-4 text-text-tertiary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+                </svg>
+                <h3 class="text-lg font-semibold text-text-primary mb-2">章节内容为空</h3>
+                <p class="text-text-secondary mb-6">使用AI生成内容或手动编辑</p>
+                <Button
+                  variant="primary"
+                  @click="handleGenerateChapter(currentChapter.id)"
+                  :disabled="currentChapter.status === 'generating'"
+                >
+                  {{ currentChapter.status === 'generating' ? 'AI生成中...' : 'AI生成内容' }}
+                </Button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Footer Actions -->
+          <div class="px-6 py-4 border-t border-border-primary bg-bg-secondary/50">
+            <div class="flex items-center justify-between">
+              <div class="text-sm text-text-tertiary">
+                字数: {{ contentLength }} | 最后更新: {{ formatTime(currentChapter.updated_at) }}
+              </div>
+              <div class="flex items-center gap-2">
+                <Button variant="ghost" size="sm">
+                  <svg class="w-4 h-4 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15.232 5.232l3.536 3.536m-2.036-5.036a2.5 2.5 0 113.536 3.536L6.5 21.036H3v-3.572L16.732 3.732z" />
+                  </svg>
+                  编辑
+                </Button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- No Chapter Selected -->
+        <div v-else class="flex items-center justify-center h-full">
+          <div class="text-center">
+            <svg class="w-20 h-20 mx-auto mb-4 text-text-tertiary" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+            </svg>
+            <h3 class="text-xl font-semibold text-text-primary mb-2">选择或创建章节</h3>
+            <p class="text-text-secondary mb-6">从左侧列表选择章节开始编辑</p>
+            <Button variant="primary" @click="showAddChapterModal = true">
+              创建第一个章节
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right: AI Assistant (Placeholder) -->
+      <div class="w-80 flex-shrink-0 bg-bg-secondary border-l border-border-primary p-4">
+        <h3 class="text-lg font-semibold text-text-primary mb-4">AI 助手</h3>
+        <div class="text-sm text-text-secondary">
+          <p>AI助手功能待实现</p>
+          <ul class="mt-4 space-y-2">
+            <li>• 生成设置</li>
+            <li>• Prompt模板</li>
+            <li>• 历史版本</li>
+            <li>• 优化建议</li>
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    <!-- Add Chapter Modal -->
+    <Modal
+      v-model="showAddChapterModal"
+      title="添加章节"
+      size="md"
+    >
+      <form @submit.prevent="handleAddChapter" class="space-y-4">
+        <Input
+          v-model="chapterFormData.title"
+          label="章节标题"
+          placeholder="例如: 第一章 系统概述"
+          required
+          :max-length="100"
+        />
+
+        <Input
+          v-model="chapterFormData.user_description"
+          type="textarea"
+          label="章节描述"
+          placeholder="简要描述章节内容..."
+          :rows="3"
+          :max-length="200"
+        />
+
+        <Input
+          v-model="chapterFormData.chapter_prompt"
+          type="textarea"
+          label="AI生成提示词"
+          placeholder="告诉AI如何生成这一章节的内容..."
+          :rows="4"
+          :max-length="500"
+        />
+      </form>
+
+      <template #footer>
+        <Button variant="ghost" @click="showAddChapterModal = false">
+          取消
+        </Button>
+        <Button
+          variant="primary"
+          :loading="addingChapter"
+          @click="handleAddChapter"
+        >
+          添加
+        </Button>
+      </template>
+    </Modal>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
+import { ref, computed, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDocumentStore } from '../stores/document'
+import { useChapterStore } from '../composables/useChapter'
+import { useToast } from '../composables/useToast'
+import { marked } from 'marked'
 import Header from '../components/layout/Header.vue'
 import Button from '../components/ui/Button.vue'
-import Card from '../components/ui/Card.vue'
+import Modal from '../components/ui/Modal.vue'
+import Input from '../components/ui/Input.vue'
+import ChapterList from '../components/features/ChapterList.vue'
 
 const route = useRoute()
 const router = useRouter()
 const documentStore = useDocumentStore()
+const { success, error: showError } = useToast()
 
 const loading = ref(true)
 const error = ref<string | null>(null)
-
 const document = ref(documentStore.currentDocument)
+const showAddChapterModal = ref(false)
+const addingChapter = ref(false)
+
+const {
+  chapters,
+  currentChapter,
+  fetchChaptersByDocument,
+  createChapter,
+  deleteChapter,
+  setCurrentChapter
+} = useChapterStore()
+
+const chapterFormData = ref({
+  title: '',
+  user_description: '',
+  chapter_prompt: ''
+})
+
+const contentLength = computed(() => {
+  if (!currentChapter.value) return 0
+  const content = currentChapter.value.edited_content || currentChapter.value.generated_content
+  return content ? content.length : 0
+})
+
+function renderMarkdown(content: string) {
+  return marked(content || '')
+}
+
+function formatTime(dateString: string) {
+  const date = new Date(dateString)
+  return date.toLocaleString('zh-CN')
+}
 
 function handleBack() {
   router.push('/')
@@ -70,6 +250,75 @@ function handleBack() {
 function handleExport() {
   if (document.value) {
     window.location.href = `/api/documents/${document.value.id}/export`
+  }
+}
+
+function handleSelectChapter(chapter: any) {
+  setCurrentChapter(chapter)
+}
+
+function handleEditChapter(chapter: any) {
+  // TODO: Open editor modal
+  setCurrentChapter(chapter)
+}
+
+async function handleDeleteChapter(id: number) {
+  if (confirm('确定要删除这个章节吗?')) {
+    try {
+      await deleteChapter(id)
+      success('章节删除成功')
+      if (currentChapter.value?.id === id) {
+        setCurrentChapter(null)
+      }
+    } catch (e) {
+      showError('章节删除失败')
+    }
+  }
+}
+
+function handleGenerateChapter(id: number) {
+  showError('AI生成功能待实现')
+  // TODO: Implement AI generation
+}
+
+function handleRegenerateChapter(id: number) {
+  showError('重新生成功能待实现')
+  // TODO: Implement regeneration
+}
+
+async function handleAddChapter() {
+  if (!chapterFormData.value.title.trim()) {
+    showError('请输入章节标题')
+    return
+  }
+
+  if (!document.value) return
+
+  addingChapter.value = true
+  try {
+    const newChapter = await createChapter({
+      document_id: document.value.id,
+      title: chapterFormData.value.title,
+      user_description: chapterFormData.value.user_description,
+      chapter_prompt: chapterFormData.value.chapter_prompt
+    })
+
+    success('章节添加成功')
+    showAddChapterModal.value = false
+
+    // Reset form
+    chapterFormData.value = {
+      title: '',
+      user_description: '',
+      chapter_prompt: ''
+    }
+
+    // Select new chapter
+    setCurrentChapter(newChapter)
+  } catch (e) {
+    showError('章节添加失败')
+  } finally {
+    addingChapter.value = false
   }
 }
 
@@ -82,7 +331,16 @@ onMounted(async () => {
   }
 
   try {
+    // Load document
     document.value = await documentStore.fetchDocument(id)
+
+    // Load chapters
+    await fetchChaptersByDocument(id)
+
+    // Select first chapter if exists
+    if (chapters.value.length > 0) {
+      setCurrentChapter(chapters.value[0])
+    }
   } catch (e) {
     error.value = e instanceof Error ? e.message : '加载失败'
   } finally {
@@ -90,3 +348,48 @@ onMounted(async () => {
   }
 })
 </script>
+
+<style>
+/* Markdown styling */
+.markdown-body {
+  color: var(--text-primary);
+}
+
+.markdown-body h1,
+.markdown-body h2,
+.markdown-body h3 {
+  color: var(--text-primary);
+  margin-top: 1.5em;
+  margin-bottom: 0.5em;
+}
+
+.markdown-body p {
+  margin-bottom: 1em;
+  line-height: 1.7;
+}
+
+.markdown-body ul,
+.markdown-body ol {
+  margin-bottom: 1em;
+  padding-left: 2em;
+}
+
+.markdown-body table {
+  width: 100%;
+  border-collapse: collapse;
+  margin-bottom: 1em;
+}
+
+.markdown-body th,
+.markdown-body td {
+  border: 1px solid var(--border-primary);
+  padding: 0.5em;
+}
+
+.markdown-body code {
+  background: var(--bg-tertiary);
+  padding: 0.2em 0.4em;
+  border-radius: 3px;
+  font-size: 0.9em;
+}
+</style>

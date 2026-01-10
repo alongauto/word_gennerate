@@ -32,12 +32,10 @@
 
         <!-- New Document Button -->
         <Button variant="primary" @click="showCreateModal = true">
-          <template #default>
-            <svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
-            </svg>
-            新建文档
-          </template>
+          <svg class="w-5 h-5 mr-2" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4" />
+          </svg>
+          新建文档
         </Button>
       </template>
     </Header>
@@ -92,17 +90,44 @@
       </div>
     </div>
 
-    <!-- Create Document Modal (placeholder) -->
-    <div v-if="showCreateModal" class="fixed inset-0 bg-black/50 flex items-center justify-center z-50">
-      <div class="bg-bg-secondary rounded-xl p-6 w-full max-w-md">
-        <h2 class="text-xl font-semibold mb-4">创建新文档</h2>
-        <p class="text-text-secondary">创建文档对话框 - 待实现</p>
-        <div class="mt-6 flex justify-end space-x-3">
-          <Button variant="ghost" @click="showCreateModal = false">取消</Button>
-          <Button variant="primary">创建</Button>
-        </div>
-      </div>
-    </div>
+    <!-- Create Document Modal -->
+    <Modal
+      v-model="showCreateModal"
+      title="新建文档"
+      size="md"
+    >
+      <form @submit.prevent="handleCreate" class="space-y-4">
+        <Input
+          v-model="formData.title"
+          label="文档标题"
+          placeholder="例如: 智能办公系统需求文档"
+          required
+          :max-length="100"
+        />
+
+        <Input
+          v-model="formData.description"
+          type="textarea"
+          label="文档描述"
+          placeholder="简要描述文档内容..."
+          :rows="4"
+          :max-length="500"
+        />
+      </form>
+
+      <template #footer>
+        <Button variant="ghost" @click="showCreateModal = false">
+          取消
+        </Button>
+        <Button
+          variant="primary"
+          :loading="creating"
+          @click="handleCreate"
+        >
+          创建
+        </Button>
+      </template>
+    </Modal>
   </div>
 </template>
 
@@ -111,17 +136,27 @@ import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useDocumentStore } from '../stores/document'
 import { useUIStore } from '../stores/ui'
+import { useToast } from '../composables/useToast'
 import Header from '../components/layout/Header.vue'
 import Button from '../components/ui/Button.vue'
+import Modal from '../components/ui/Modal.vue'
+import Input from '../components/ui/Input.vue'
 import DocumentCard from '../components/features/DocumentCard.vue'
 
 const router = useRouter()
 const documentStore = useDocumentStore()
 const uiStore = useUIStore()
+const { success, error } = useToast()
 
 const loading = ref(true)
 const showCreateModal = ref(false)
+const creating = ref(false)
 const currentFilter = ref('all')
+
+const formData = ref({
+  title: '',
+  description: ''
+})
 
 const viewMode = computed(() => uiStore.viewMode)
 const documents = computed(() => documentStore.sortedDocuments)
@@ -149,12 +184,48 @@ function handleEdit(id: number) {
 
 async function handleDelete(id: number) {
   if (confirm('确定要删除这个文档吗?')) {
-    await documentStore.deleteDocument(id)
+    try {
+      await documentStore.deleteDocument(id)
+      success('文档删除成功')
+    } catch (e) {
+      error('文档删除失败')
+    }
   }
 }
 
 function handleExport(id: number) {
   window.location.href = `/api/documents/${id}/export`
+}
+
+async function handleCreate() {
+  if (!formData.value.title.trim()) {
+    error('请输入文档标题')
+    return
+  }
+
+  creating.value = true
+  try {
+    const newDoc = await documentStore.createDocument({
+      title: formData.value.title,
+      description: formData.value.description
+    })
+
+    success('文档创建成功')
+    showCreateModal.value = false
+
+    // 重置表单
+    formData.value = {
+      title: '',
+      description: ''
+    }
+
+    // 跳转到编辑页面
+    router.push(`/editor/${newDoc.id}`)
+  } catch (e) {
+    error('文档创建失败')
+  } finally {
+    creating.value = false
+  }
 }
 
 onMounted(async () => {

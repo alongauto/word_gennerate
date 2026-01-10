@@ -2,6 +2,7 @@
 import { onMounted } from 'vue'
 import { useUIStore } from './stores/ui'
 import Sidebar from './components/layout/Sidebar.vue'
+import Toast from './components/ui/Toast.vue'
 
 const uiStore = useUIStore()
 
@@ -26,6 +27,9 @@ onMounted(() => {
         </transition>
       </router-view>
     </main>
+
+    <!-- Global Toast Notifications -->
+    <Toast />
   </div>
 </template>
 
